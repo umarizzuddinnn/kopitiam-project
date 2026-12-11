@@ -11,12 +11,13 @@ name: KopiKita CI
 
 jobs:
   backend-tests:
-    name: Backend Lint and Tests
+    name: Backend Tests and Docker Integration
     runs-on: ubuntu-latest
 
-    defaults:
-      run:
-        working-directory: backend
+    env:
+      POSTGRES_DB: kopikita_test
+      POSTGRES_USER: kopikita_user
+      POSTGRES_PASSWORD: TestPassword123
 
     steps:
       - name: Checkout repository
@@ -28,13 +29,48 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies
+        working-directory: backend
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install ruff
 
       - name: Run lint checks
+        working-directory: backend
         run: ruff check app tests --select E9,F63,F7,F82
 
       - name: Run automated tests
+        working-directory: backend
         run: python -m pytest -v
+
+      - name: Build and start Docker containers
+        run: docker compose up --build -d
+
+      - name: Check backend health
+        run: |
+          for i in {1..30}; do
+            if curl -fsS http://localhost:8000/health; then
+              echo "Backend is healthy!"
+              exit 0
+            fi
+            echo "Waiting for backend..."
+            sleep 2
+          done
+          echo "Backend did not become healthy."
+          docker compose logs
+          exit 1
+
+      - name: Test menu and order creation
+        run: |
+          curl -fsS http://localhost:8000/menu -o menu.json
+          cat menu.json
+
+          ITEM_ID=$(python -c "import json; print(json.load(open('menu.json'))[0]['id'])")
+
+          curl -fsS -X POST http://localhost:8000/orders \
+            -H "Content-Type: application/json" \
+            -d "{\"item_id\":$ITEM_ID,\"quantity\":1,\"pickup_time\":\"2030-01-01T12:00:00\"}"
+
+      - name: Stop Docker containers
+        if: always()
+        run: docker compose down -v
